@@ -36,6 +36,8 @@ public:
 
     /// Begin detecting if the configuration asks for it.
     void autostart();
+    /// The D-Bus object, which the pipelines extend (SDD-32).
+    sdbus::IObject &object() { return *object_; }
 
 private:
     // --- D-Bus methods -----------------------------------------------------

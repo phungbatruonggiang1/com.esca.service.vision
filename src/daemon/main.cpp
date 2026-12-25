@@ -6,7 +6,10 @@
 #include <sdbus-c++/sdbus-c++.h>
 
 #include "esca/vision/client.hpp" // kServiceName
+#include "pipelines.hpp"
+#ifdef ESCA_VISION_TFLITE
 #include "service.hpp"
+#endif
 
 namespace {
 
@@ -41,11 +44,19 @@ int main(int argc, char **argv)
 {
     using namespace esca::vision;
 
+#ifdef ESCA_VISION_TFLITE
     VisionService::Config config;
+#endif
+    Pipelines::Config pipes;
+    bool session = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
 
+        if (arg == "--session") { session = true; continue; }
+        if (arg == "--plugins") { pipes.pluginDirs = { next() }; continue; }
+        if (arg == "--worker") { pipes.worker = next(); continue; }
+#ifdef ESCA_VISION_TFLITE
         if (arg == "--model") config.detector.model = next();
         else if (arg == "--labels") config.detector.labels = next();
         else if (arg == "--threshold") config.detector.threshold = std::stof(next());
@@ -54,26 +65,34 @@ int main(int argc, char **argv)
         else if (arg == "--every") config.every = static_cast<uint32_t>(std::stoul(next()));
         else if (arg == "--autostart") config.autostart = true;
         else return usage();
+#else
+        return usage();
+#endif
     }
 
     try {
-        auto connection = sdbus::createSystemBusConnection(sdbus::ServiceName{ kServiceName });
+        auto connection = session ? sdbus::createSessionBusConnection(sdbus::ServiceName{ kServiceName })
+                                  : sdbus::createSystemBusConnection(sdbus::ServiceName{ kServiceName });
         g_connection = connection.get();
 
         std::signal(SIGINT, handle_signal);
         std::signal(SIGTERM, handle_signal);
 
+#ifdef ESCA_VISION_TFLITE
+        // The detector of the Pi 4 (Start, Detections) on the camera ring.
         VisionService service(*connection, config);
-
         std::string error;
-        if (!service.load(error)) {
-            // Fatal, unlike a missing camera: without a model there is
-            // nothing this service can ever do, and failing at startup is a
-            // clearer signal than answering every Start() with an error.
-            std::fprintf(stderr, "esca-visiond: %s\n", error.c_str());
-            return 1;
-        }
-        service.autostart();
+        if (!service.load(error))
+            std::fprintf(stderr, "esca-visiond: detector unavailable: %s\n", error.c_str());
+        else
+            service.autostart();
+        sdbus::IObject &object = service.object();
+#else
+        auto owned = sdbus::createObject(*connection, sdbus::ObjectPath{ kObjectPath });
+        sdbus::IObject &object = *owned;
+#endif
+        // Pipelines on DX sources (SDD-32), in the same interface.
+        Pipelines pipelines(*connection, object, sdbus::InterfaceName{ kInterface }, pipes);
 
         std::fprintf(stderr, "esca-visiond: ready on %s\n", kServiceName);
         connection->enterEventLoop();

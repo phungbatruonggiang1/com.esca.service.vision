@@ -97,3 +97,26 @@ Any uint8-quantised detector with the four standard SSD outputs works;
 In the Yocto build it is the `esca-vision` recipe in `meta-sparc-esca`. It
 needs `libtensorflow-lite`, `sdbus-c++` and the camera service's client
 library, all of which that layer provides.
+
+## Pipelines on the DX-U2100 (SDD-32)
+
+- `CreatePipeline(source, kind, plugin, opts)` runs a plugin on the frames of
+  a camera source (`Camera1.OpenStream`). Each pipeline's plugin runs in an
+  `esca-vision-worker` process of its own: a plugin that crashes takes down
+  its pipeline, which restarts, and no other (QA03). The same source, kind,
+  plugin and options are shared by their clients; the last client leaving
+  frees the pipeline.
+- Plugins are shared objects with the C ABI of `esca/vision/plugin.h`
+  (`/usr/lib/esca/vision/plugins`, `/var/lib/esca/plugins`). Shipped:
+  `motion` (frame differencing) and `replay` (scripted detections, for tests).
+- Here: IoU tracking, time to collision from box growth, `Warning(fcw |
+  pedestrian | ldw-left | ldw-right)` gated by speed (≥ 30 km/h, from
+  Vehicle1) and indicators, at most one per 2 s per track; zones and lines
+  with `Event(enter | leave | cross)` and counts.
+- `Results(id, frame_seq, ts, a(usddddd) objects, a(ua(dd)) lanes)` at most
+  10 Hz: track, class, score, x, y, w, h.
+- Rates by level: L1 general 10 fps; L2 ADAS 10 fps, general paused; L3 stopped.
+- `ListPlugins`, `DestroyPipeline`, `SetZones`, `SetLines`, `GetStats`.
+
+    build/adas-test                              # tracking, TTC, FCW, LDW, zones, rates
+    test/integration.sh build <camera build>     # end to end with esca-camerad
